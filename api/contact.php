@@ -26,11 +26,16 @@ if (!function_exists('th_log_error')) {
 
 // contact.php - PHPMailer + SMTP contact endpoint
 // ---------------------- IMPORTANT ----------------------
-// Edit only the configuration block below BEFORE uploading.
-// You must replace the two placeholders:
-//  - $EXPECTED_SECRET        -> your secret token (keep private)
-//  - $SMTP_PASS              -> the SMTP password for support@timerhaven.com
-// Do NOT share the secret or SMTP password publicly.
+// Credentials come from api/secrets.local.php (never committed) or the
+// environment:
+//  - contact_secret           -> the form token the current pages and app send
+//  - contact_secret_previous  -> the token shipped builds still send; keep it
+//                                until no installed app sends it, then delete
+//                                the entry (it exists only to avoid breaking
+//                                the in-app form mid-rotation)
+//  - smtp_pass                -> the SMTP password for support@timerhaven.com
+// The form token is not a real secret: it ships in the public page and in
+// every app build, so it filters naive bots rather than authorising anyone.
 // ------------------------------------------------------
 
 header('Content-Type: application/json; charset=utf-8');
@@ -52,7 +57,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
 }
 
 // ---------- CONFIG (edit these) ----------
-$EXPECTED_SECRET = th_secret('contact_secret', 'TH_CONTACT_SECRET');
+// Both the current token and the one shipped builds still send are accepted.
+$EXPECTED_SECRETS = array_values(array_filter([
+    th_secret('contact_secret', 'TH_CONTACT_SECRET'),
+    th_secret('contact_secret_previous', 'TH_CONTACT_SECRET_PREVIOUS'),
+], static function ($value) {
+    return is_string($value) && $value !== '';
+}));
 $DEST_EMAIL      = 'support@timerhaven.com';
 $FROM_EMAIL      = 'no-reply@timerhaven.com';
 $SMTP_HOST       = 'timerhaven.com';
@@ -74,7 +85,16 @@ if (!file_exists($phpMailerPath)) {
 $allHeaders = function_exists('getallheaders') ? getallheaders() : [];
 $providedSecret = $allHeaders['X-Contact-Secret'] ?? $allHeaders['x-contact-secret'] ?? '';
 
-if ($providedSecret !== $EXPECTED_SECRET) {
+// hash_equals on every candidate avoids leaking the token through timing.
+$authorised = false;
+foreach ($EXPECTED_SECRETS as $expectedSecret) {
+    if (hash_equals($expectedSecret, $providedSecret)) {
+        $authorised = true;
+        break;
+    }
+}
+
+if (!$authorised) {
     http_response_code(403);
     echo json_encode(['ok' => false, 'error' => 'unauthorized']);
     exit;

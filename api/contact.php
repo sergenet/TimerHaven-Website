@@ -29,10 +29,6 @@ if (!function_exists('th_log_error')) {
 // Credentials come from api/secrets.local.php (never committed) or the
 // environment:
 //  - contact_secret           -> the form token the current pages and app send
-//  - contact_secret_previous  -> the token shipped builds still send; keep it
-//                                until no installed app sends it, then delete
-//                                the entry (it exists only to avoid breaking
-//                                the in-app form mid-rotation)
 //  - smtp_pass                -> the SMTP password for support@timerhaven.com
 // The form token is not a real secret: it ships in the public page and in
 // every app build, so it filters naive bots rather than authorising anyone.
@@ -57,10 +53,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
 }
 
 // ---------- CONFIG (edit these) ----------
-// Both the current token and the one shipped builds still send are accepted.
+// Only the current token is accepted. Every shipped build carries it since
+// 1.2.9 (versionCode 64), so the rotation window is closed and no earlier
+// token is honoured any more. A future rotation needs a temporary second
+// entry here while the old builds drain.
 $EXPECTED_SECRETS = array_values(array_filter([
     th_secret('contact_secret', 'TH_CONTACT_SECRET'),
-    th_secret('contact_secret_previous', 'TH_CONTACT_SECRET_PREVIOUS'),
 ], static function ($value) {
     return is_string($value) && $value !== '';
 }));

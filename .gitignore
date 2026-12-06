@@ -40,6 +40,17 @@ _site/
 .caret/
 .cache/
 
+# App-era artifacts. The mobile app lives in its own repository
+# (sergenet/TimerHaven-App); nothing below is part of the Eleventy site.
+# The native trees used to be committed here, which is how a build cache with
+# absolute local paths and a debug keystore ended up in this repo.
+android/
+ios/
+.expoignore
+eas.json
+app.json
+store.config.json
+
 # Credentials that live on the server (or in the environment) only\.
 api/secrets.local.php
 scripts/_secrets.py

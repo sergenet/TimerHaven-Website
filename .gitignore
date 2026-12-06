@@ -80,14 +80,14 @@ data/rates-errors.log
 *.rej
 *.swp
 
-# Signing material. The stock Android debug key is deliberately exempt: it
-# ships in every SDK and cannot sign a release.
+# Signing material. There is no Android tree in this repo any more, so any
+# keystore or key file here is unexpected. The app repo exempts its stock
+# debug key, which cannot sign a release.
 *.p8
 *.p12
 *.pfx
 *.jks
 *.keystore
-!android/app/debug.keystore
 
 # Encoding-repair output: intermediate trials and backup snapshots.
 ar/candidates/

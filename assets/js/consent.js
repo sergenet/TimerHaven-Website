@@ -14,6 +14,47 @@
   var QUEUE = [];
   var ADS_LOADED_FLAG = '__timerhaven_ads_loaded';
   var ANALYTICS_LOADED_FLAG = '__timerhaven_analytics_loaded';
+  var isProUser = false;
+  var proCheckPromise = null;
+
+  // TimerHaven Pro removes advertising on the web. Ask the account endpoint for
+  // the signed-in entitlement before any AdSense script is loaded; a failure or
+  // timeout falls back to the normal ad-supported experience.
+  var proSyncLoaded = false;
+  function loadProSync() {
+    if (proSyncLoaded || window.__thProSyncLoaded) return;
+    proSyncLoaded = true;
+    try {
+      var s = document.createElement('script');
+      s.src = '/assets/js/pro-sync.js';
+      s.async = true;
+      s.onerror = function () { proSyncLoaded = false; };
+      document.head.appendChild(s);
+    } catch (e) { proSyncLoaded = false; }
+  }
+
+  function checkProStatus() {
+    if (proCheckPromise) return proCheckPromise;
+    var timeout = new Promise(function (resolve) {
+      setTimeout(function () { resolve(false); }, 1500);
+    });
+    var lookup = fetch('/api/account.php?action=me', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        var pro = !!(data && data.user && data.user.entitlement && data.user.entitlement.isPro);
+        if (pro) {
+          isProUser = true;
+          try { document.documentElement.classList.add('th-pro'); } catch (e) {}
+          loadProSync();
+        }
+        return pro;
+      })
+      .catch(function () { return false; });
+    proCheckPromise = Promise.race([lookup, timeout]);
+    return proCheckPromise;
+  }
+  window.timerhavenIsPro = function () { return isProUser; };
+  proCheckPromise = null;
 
   // Utility helpers
   function $(sel, ctx) { return (ctx || document).querySelector(sel); }
@@ -89,29 +130,25 @@
   window.timerhavenFillAdUnits = fillAdUnits;
 
   // --- Google Consent Mode v2 & Analytics ---
+  var initialDenied = isDenied();
+  var initialGranted = isGranted();
+  window['ga-disable-' + GA_ID] = initialDenied;
   window.dataLayer = window.dataLayer || [];
   function gtag(){ window.dataLayer.push(arguments); }
   window.gtag = window.gtag || gtag;
 
-  // Establish default consent state before tags load
-  if (isGranted()) {
-    gtag('consent', 'default', {
-      analytics_storage: 'granted',
-      ad_storage: 'granted',
-      ad_user_data: 'granted',
-      ad_personalization: 'granted'
-    });
-  } else {
-    gtag('consent', 'default', {
-      analytics_storage: 'denied',
-      ad_storage: 'denied',
-      ad_user_data: 'denied',
-      ad_personalization: 'denied',
-      wait_for_update: 500
-    });
-  }
+  // Count all visitors (organic, direct, etc.) by default unless explicitly declined.
+  // Ad storage remains denied until the visitor clicks Accept.
+  gtag('consent', 'default', {
+    analytics_storage: initialDenied ? 'denied' : 'granted',
+    ad_storage: initialGranted ? 'granted' : 'denied',
+    ad_user_data: initialGranted ? 'granted' : 'denied',
+    ad_personalization: initialGranted ? 'granted' : 'denied',
+    wait_for_update: 500
+  });
 
   function loadAnalytics() {
+    window['ga-disable-' + GA_ID] = false;
     if (window[ANALYTICS_LOADED_FLAG]) return;
     window[ANALYTICS_LOADED_FLAG] = true;
 
@@ -131,9 +168,10 @@
     }
   }
 
-  // Load AdSense (only after explicit consent)
+  // Load AdSense (only after explicit consent and only for non-Pro visitors)
   function loadAdSense() {
     try {
+      if (isProUser) { return; }
       if (window[ADS_LOADED_FLAG]) { fillAdUnits(); return; }
       window[ADS_LOADED_FLAG] = true;
 
@@ -158,8 +196,8 @@
     }
   }
 
-  // Only load analytics & ads if explicit consent was granted
-  if (isGranted()) {
+  // Load GA4 for all visitors unless explicitly declined
+  if (!initialDenied) {
     loadAnalytics();
   }
 
@@ -167,20 +205,25 @@
   function acceptConsent() {
     setStored('granted');
     hideBanner();
+    window['ga-disable-' + GA_ID] = false;
     gtag('consent', 'update', {
       analytics_storage: 'granted',
       ad_storage: 'granted',
       ad_user_data: 'granted',
       ad_personalization: 'granted'
     });
-    runQueue();
     loadAnalytics();
-    loadAdSense();
+    checkProStatus().then(function (pro) {
+      if (pro) return;
+      runQueue();
+      loadAdSense();
+    });
   }
 
   function declineConsent() {
     setStored('denied');
     hideBanner();
+    window['ga-disable-' + GA_ID] = true;
     gtag('consent', 'update', {
       analytics_storage: 'denied',
       ad_storage: 'denied',
@@ -243,15 +286,19 @@
     } catch (e) {}
   }
 
-  // Auto-run: if consent granted, load ads; else show banner
+  // Auto-run: check Pro first so a paying member's page never loads AdSense.
+  // Then load ads if consent was granted, otherwise show the banner.
   document.addEventListener('DOMContentLoaded', function () {
     try {
-      if (isGranted()) {
-        runQueue();
-        loadAdSense();
-      } else if (!isDenied()) {
-        showBanner();
-      }
+      checkProStatus().then(function (pro) {
+        if (isGranted()) {
+          if (pro) return;
+          runQueue();
+          loadAdSense();
+        } else if (!isDenied()) {
+          showBanner();
+        }
+      });
     } catch (e) { console.warn(e); }
   });
 
